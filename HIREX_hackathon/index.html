@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ResourceX</title>
+<style>
+:root{--bg:#f4f6f9;--card:#fff;--ink:#12213d;--line:#d9dfe8;--navy:#0d1f45;--teal:#087d7a;color-scheme:light}
+.dark{--bg:#0a1225;--card:#121d36;--ink:#e8edf6;--line:#2a3756;--teal:#35c4bd;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif}
+header{background:var(--navy);color:#fff;display:flex;gap:12px;align-items:center;padding:12px 5vw;flex-wrap:wrap}header b{margin-right:auto;font-size:20px}
+main{max-width:1100px;margin:auto;padding:24px 16px}h1{font-size:clamp(28px,5vw,48px);line-height:1.1;max-width:16ch}
+input,select,button{font:inherit;padding:8px 10px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+button{cursor:pointer}button.go{background:var(--teal);border-color:var(--teal);color:var(--card);font-weight:600}
+.box{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin:12px 0}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(230px,1fr))}
+.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse}td{padding:8px;border-bottom:1px solid var(--line)}
+.tag{border-left:5px solid #1a9c5b;padding-left:8px}.pending{border-color:#d9a300}.confirmed,.booked{border-color:#d33c3c}.maintenance,.cancelled,.rejected{border-color:#8b93a3}
+#msg{position:fixed;bottom:16px;left:16px;right:16px;max-width:520px;margin:auto;background:var(--navy);color:#fff;padding:12px;border-radius:8px}#msg:empty{display:none}
+</style></head><body>
+<header><b>ResourceX</b><span id="who"></span><button onclick="document.body.classList.toggle('dark')">Light / dark</button><button id="out" onclick="logout()" hidden>Sign out</button></header>
+<main id="app"></main><div id="msg" role="status"></div>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const today=new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10);
+let token=sessionStorage.getItem('t'),S,date=today,find='',timer;
+function say(t){$('msg').textContent=t;clearTimeout(timer);timer=setTimeout(()=>$('msg').textContent='',7000)}
+async function api(path,body){
+ const r=await fetch('/api'+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token},body:body&&JSON.stringify(body)});
+ const d=await r.json();
+ if(!r.ok){if(r.status===401&&token){token=null;sessionStorage.clear();landing()}say(d.error);throw d}
+ return d}
+const data=f=>Object.fromEntries(new FormData(f));
+async function auth(e,path){e.preventDefault();token=(await api(path,data(e.target))).token;sessionStorage.setItem('t',token);load()}
+async function logout(){await api('/logout',{});token=null;sessionStorage.clear();landing()}
+async function act(path,body,msg){await api(path,body);say(msg);load()}
+async function landing(){
+ $('who').textContent='';$('out').hidden=true;
+ const p=await api('/public');
+ $('app').innerHTML=`<h1>Manage shared resources. Simplify every reservation.</h1><p>One platform. Every resource. Zero conflicts.</p>
+ <p><b>${p.resources}</b> resources open for booking, <b>${p.bookings}</b> confirmed reservations.</p>
+ <div class="grid"><form class="box" onsubmit="auth(event,'/login')"><h2>Sign in</h2><div class="row"><input name="email" type="email" placeholder="Email" aria-label="Email" required><input name="password" type="password" placeholder="Password" aria-label="Password" required><button class="go">Sign in</button></div></form>
+ <form class="box" onsubmit="auth(event,'/register')"><h2>Create a student account</h2><div class="row"><input name="name" placeholder="Full name" aria-label="Full name" required><input name="dept" placeholder="Department" aria-label="Department"><input name="email" type="email" placeholder="Email" aria-label="Email" required><input name="password" type="password" minlength="8" placeholder="Password (8+)" aria-label="Password" required><button class="go">Create account</button></div><small>Faculty: sign up, then ask your administrator to upgrade your role.</small></form></div>
+ <h2>How it works</h2><ol><li>Find a resource.</li><li>Pick a date and time.</li><li>Send your reservation.</li><li>Get confirmation and use it.</li></ol>`}
+async function load(){
+ S=await api('/state?date='+date);const u=S.user,admin=u.role==='admin';
+ $('who').textContent=u.name+' ('+u.role+')';$('out').hidden=false;
+ const up=S.bookings.filter(b=>b.date>=today&&['pending','confirmed'].includes(b.status));
+ const stats=[['Resources',S.resources.length],['Upcoming bookings',up.length],['Awaiting approval',S.bookings.filter(b=>b.status==='pending').length]];
+ $('app').innerHTML=`<div class="grid">${stats.map(s=>`<div class="box">${s[0]}<h2>${s[1]}</h2></div>`).join('')}</div>
+ <h2>Resources</h2><div class="row"><input type="date" aria-label="Date" min="${today}" value="${date}" onchange="date=this.value||today;load()"><input placeholder="Search name, type or building" aria-label="Search" value="${esc(find)}" oninput="find=this.value;cards()"></div><div id="cards" class="grid"></div>
+ <h2>${admin?'All bookings':'My bookings'}</h2><div class="box scroll"><table>${S.bookings.map(b=>`<tr><td>${esc(b.resource)}<br><small>${esc(b.purpose)}${admin?', '+esc(b.who):''}</small></td><td>${b.date}<br>${b.start}–${b.end}</td><td><span class="tag ${b.status}">${b.status}</span></td><td>${admin&&b.status==='pending'?`<button class="go" onclick="decide(${b.id},'confirmed')">Approve</button> <button onclick="decide(${b.id},'rejected')">Reject</button>`:''}${up.includes(b)?` <button onclick="decide(${b.id},'cancelled')">Cancel</button>`:''}</td></tr>`).join('')||'<tr><td>No bookings yet. Pick a resource above.</td></tr>'}</table></div>
+ <h2>Notifications</h2><div class="box">${S.notes.map(n=>`<div>${esc(n.text)}</div>`).join('')||'Nothing yet.'}</div>
+ ${admin?`<h2>Add a resource</h2><form class="box row" onsubmit="event.preventDefault();act('/resource',data(this),'Resource added')"><input name="name" placeholder="Name" aria-label="Name" required><input name="category" placeholder="Category" aria-label="Category"><input name="location" placeholder="Location" aria-label="Location"><input name="capacity" type="number" min="1" placeholder="Capacity" aria-label="Capacity">Open <input name="open" type="time" value="08:00" aria-label="Opens">to <input name="close" type="time" value="18:00" aria-label="Closes"><input name="max_hours" type="number" step="0.5" min="0.5" value="2" aria-label="Maximum hours">hours max<button class="go">Add resource</button></form>
+ <h2>Users</h2><div class="box">${S.users.filter(x=>x.role!=='admin').map(x=>`<div class="row">${esc(x.name)} (${esc(x.email)}) <select aria-label="Role" onchange="act('/role',{id:${x.id},role:this.value},'Role updated')">${['student','faculty'].map(r=>`<option ${r===x.role?'selected':''}>${r}</option>`).join('')}</select></div>`).join('')||'No users yet.'}</div>
+ <h2>Audit log</h2><div class="box scroll">${S.audit.map(a=>`<div><small>${a.created} UTC, ${esc(a.who)}: ${esc(a.action)}, ${esc(a.detail)}</small></div>`).join('')}</div>`:''}`;
+ cards()}
+function cards(){
+ const admin=S.user.role==='admin';
+ $('cards').innerHTML=S.resources.filter(r=>[r.name,r.category,r.location].join(' ').toLowerCase().includes(find.toLowerCase())).map(r=>{
+  const busy=S.busy.filter(b=>b.resource_id===r.id),off=r.status==='maintenance';
+  return `<div class="box"><h3>${esc(r.name)}</h3><div>${esc(r.category)}, ${esc(r.location)}${r.capacity?', seats '+r.capacity:''}</div><small>${r.open} to ${r.close}, up to ${r.max_hours} h</small>
+  <p>${off?'<span class="tag maintenance">Under maintenance</span>':busy.map(b=>`<span class="tag ${b.status}">${b.start}–${b.end} ${b.status==='pending'?'pending':'booked'}</span><br>`).join('')||'<span class="tag">Free all day</span>'}</p>
+  ${admin?`<button onclick="act('/resource',{id:${r.id},status:'${off?'active':'maintenance'}'},'Status updated')">${off?'Return to service':'Mark for maintenance'}</button>`:''}
+  ${off?'':`<details><summary>Reserve</summary><form class="row" onsubmit="book(event,${r.id})"><input name="start" type="time" aria-label="Start time" required><input name="end" type="time" aria-label="End time" required><input name="purpose" placeholder="Purpose" aria-label="Purpose" required><input name="people" type="number" min="1" value="1" aria-label="Participants"><button class="go">Reserve</button></form></details>`}</div>`}).join('')||'<p>No resources match your search.</p>'}
+async function book(e,id){e.preventDefault();const d=await api('/book',{...data(e.target),resource_id:id,date});say(d.status==='pending'?'Request sent for approval':'Booking confirmed');load()}
+const decide=(id,status)=>act('/decide',{id,status},'Booking '+status);
+token?load():landing();
+</script></body></html>
